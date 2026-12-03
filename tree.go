@@ -17,9 +17,9 @@ func main() {
 	//-I exclude matches to pattern
 	flag.Parse()
 	args := flag.Args()
-	var fileFilter func(os.FileInfo) bool
+	var excludeFilter func(os.FileInfo) bool
 	if !*all {
-		fileFilter = defaultFilter
+		excludeFilter = shouldExclude
 	}
 	ok := true
 	if len(args) > 0 {
@@ -27,12 +27,12 @@ func main() {
 			if i > 0 {
 				fmt.Println()
 			}
-			if err := tree(dir, fileFilter, *ftype); err != nil {
+			if err := tree(dir, excludeFilter, *ftype); err != nil {
 				ok = false
 			}
 		}
 	} else {
-		if err := tree(".", fileFilter, *ftype); err != nil {
+		if err := tree(".", excludeFilter, *ftype); err != nil {
 			ok = false
 		}
 	}
@@ -41,7 +41,7 @@ func main() {
 	}
 }
 
-func tree(dir string, filter func(os.FileInfo) bool, ftype bool) error {
+func tree(dir string, exclude func(os.FileInfo) bool, ftype bool) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tree: %s: %v\n", dir, err)
@@ -56,10 +56,11 @@ func tree(dir string, filter func(os.FileInfo) bool, ftype bool) error {
 		return nil
 	}
 	fmt.Println(dir)
-	return subtree(dir, filter, ftype, "")
+	return subtree(dir, exclude, ftype, "")
 }
 
-func defaultFilter(info os.FileInfo) bool {
+// shouldExclude reports whether the file should be omitted from the listing.
+func shouldExclude(info os.FileInfo) bool {
 	name := info.Name()
 	if strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") || strings.HasPrefix(name, "#") {
 		return true
@@ -73,7 +74,7 @@ type Info struct {
 	Mode  os.FileMode
 }
 
-func readDir(dir string, filter func(os.FileInfo) bool) ([]Info, error) {
+func readDir(dir string, exclude func(os.FileInfo) bool) ([]Info, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -84,15 +85,15 @@ func readDir(dir string, filter func(os.FileInfo) bool) ([]Info, error) {
 		if err != nil {
 			return nil, err
 		}
-		if filter == nil || !filter(info) {
+		if exclude == nil || !exclude(info) {
 			result = append(result, Info{Name: info.Name(), IsDir: info.IsDir(), Mode: info.Mode()})
 		}
 	}
 	return result, nil
 }
 
-func subtree(dir string, filter func(os.FileInfo) bool, ftype bool, indent string) error {
-	infos, err := readDir(dir, filter)
+func subtree(dir string, exclude func(os.FileInfo) bool, ftype bool, indent string) error {
+	infos, err := readDir(dir, exclude)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tree: %s: %v\n", dir, err)
 		return err
@@ -119,7 +120,7 @@ func subtree(dir string, filter func(os.FileInfo) bool, ftype bool, indent strin
 			} else {
 				nextIndent = indent + "    "
 			}
-			if err := subtree(filepath.Join(dir, name), filter, ftype, nextIndent); err != nil && firstErr == nil {
+			if err := subtree(filepath.Join(dir, name), exclude, ftype, nextIndent); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}
