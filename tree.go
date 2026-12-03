@@ -3,7 +3,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,17 +21,42 @@ func main() {
 	if !*all {
 		fileFilter = defaultFilter
 	}
+	ok := true
 	if len(args) > 0 {
-		for _, dir := range args {
-			tree(dir, fileFilter, *ftype)
+		for i, dir := range args {
+			if i > 0 {
+				fmt.Println()
+			}
+			if err := tree(dir, fileFilter, *ftype); err != nil {
+				ok = false
+			}
 		}
 	} else {
-		tree(".", fileFilter, *ftype)
+		if err := tree(".", fileFilter, *ftype); err != nil {
+			ok = false
+		}
+	}
+	if !ok {
+		os.Exit(1)
 	}
 }
 
-func tree(dir string, filter func(os.FileInfo) bool, ftype bool) {
-	subtree(dir, filter, ftype, "")
+func tree(dir string, filter func(os.FileInfo) bool, ftype bool) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tree: %s: %v\n", dir, err)
+		return err
+	}
+	if !info.IsDir() {
+		if ftype {
+			fmt.Printf("%s%s\n", dir, fileTypeSuffix(Info{Name: info.Name(), IsDir: false, Mode: info.Mode()}))
+		} else {
+			fmt.Println(dir)
+		}
+		return nil
+	}
+	fmt.Println(dir)
+	return subtree(dir, filter, ftype, "")
 }
 
 func defaultFilter(info os.FileInfo) bool {
@@ -50,12 +74,16 @@ type Info struct {
 }
 
 func readDir(dir string, filter func(os.FileInfo) bool) ([]Info, error) {
-	infos, err := ioutil.ReadDir(dir)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]Info, 0, len(infos))
-	for _, info := range infos {
+	result := make([]Info, 0, len(entries))
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			return nil, err
+		}
 		if filter == nil || !filter(info) {
 			result = append(result, Info{Name: info.Name(), IsDir: info.IsDir(), Mode: info.Mode()})
 		}
@@ -63,35 +91,42 @@ func readDir(dir string, filter func(os.FileInfo) bool) ([]Info, error) {
 	return result, nil
 }
 
-func subtree(dir string, filter func(os.FileInfo) bool, ftype bool, indent string) {
+func subtree(dir string, filter func(os.FileInfo) bool, ftype bool, indent string) error {
 	infos, err := readDir(dir, filter)
-	if err == nil {
-		last := len(infos) - 1
-		spacer := "├──"
-		max := len(infos)
-		for i := 0; i < max; i++ {
-			info := infos[i]
-			name := info.Name
-			if i == last {
-				spacer = "└──"
-			}
-			if ftype {
-				fmt.Printf("%s%s %s%s\n", indent, spacer, name, fileTypeSuffix(info))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tree: %s: %v\n", dir, err)
+		return err
+	}
+	last := len(infos) - 1
+	spacer := "├──"
+	max := len(infos)
+	var firstErr error
+	for i := 0; i < max; i++ {
+		info := infos[i]
+		name := info.Name
+		if i == last {
+			spacer = "└──"
+		}
+		if ftype {
+			fmt.Printf("%s%s %s%s\n", indent, spacer, name, fileTypeSuffix(info))
+		} else {
+			fmt.Printf("%s%s %s\n", indent, spacer, name)
+		}
+		if info.IsDir {
+			var nextIndent string
+			if i+1 < max {
+				nextIndent = indent + "│   "
 			} else {
-				fmt.Printf("%s%s %s\n", indent, spacer, name)
+				nextIndent = indent + "    "
 			}
-			if info.IsDir {
-				var nextIndent string
-				if i+1 < max {
-					nextIndent = indent + "│   "
-				} else {
-					nextIndent = indent + "    "
-				}
-				subtree(filepath.Join(dir, name), filter, ftype, nextIndent)
+			if err := subtree(filepath.Join(dir, name), filter, ftype, nextIndent); err != nil && firstErr == nil {
+				firstErr = err
 			}
 		}
 	}
+	return firstErr
 }
+
 
 func fileTypeSuffix(info Info) string {
 	switch info.Mode & os.ModeType {
